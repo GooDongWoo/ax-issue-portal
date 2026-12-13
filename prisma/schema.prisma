@@ -1,0 +1,115 @@
+// Prisma Schema for AX Issue Portal
+// Local dev uses SQLite (`file:./dev.db`).
+// To switch to PostgreSQL later, change `provider = "postgresql"` and update `DATABASE_URL`.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  // Role: "REQUESTER" | "OPERATOR"
+  role         String       @default("REQUESTER")
+  passwordHash String?
+  createdAt    DateTime     @default(now())
+
+  issues       Issue[]
+  comments     Comment[]
+  attachments  Attachment[]
+}
+
+model Issue {
+  id               String         @id @default(cuid())
+  issueKey         String         @unique // e.g. AX-1, AX-2
+  title            String
+  description      String
+  // Configurable domain taxonomy (see src/config/domain.ts)
+  category         String         // e.g. "BUG" | "INQUIRY" | "FEATURE"
+  targetModule     String         // e.g. "CORE_APP" | "DATA_PIPELINE" | "WEB_UI"
+  priority         String         @default("MEDIUM") // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+  reproSteps       String?
+  expectedResult   String?
+  actualResult     String?
+
+  // Pipeline state machine:
+  // "OPEN" -> "PROCESSING" -> "PENDING_APPROVAL" -> "RESOLVED" | "FAILED"
+  status           String         @default("OPEN")
+  aiSummary        String?
+  aiProposedAction String?
+  externalTicketId String?        // Optional Jira/GitHub issue sync ID
+
+  authorId         String
+  author           User           @relation(fields: [authorId], references: [id])
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  comments         Comment[]
+  attachments      Attachment[]
+  webhookEvents    WebhookEvent[]
+
+  @@index([status, createdAt])
+}
+
+model Comment {
+  id         String   @id @default(cuid())
+  issueId    String
+  issue      Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  authorId   String?
+  author     User?    @relation(fields: [authorId], references: [id])
+  // "USER" | "AI_AGENT" | "SYSTEM"
+  authorType String   @default("USER")
+  body       String
+  createdAt  DateTime @default(now())
+
+  @@index([issueId, createdAt])
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  issueId      String
+  issue        Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String
+
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([issueId])
+}
+
+model WebhookEvent {
+  id             String    @id @default(cuid())
+  issueId        String?
+  issue          Issue?    @relation(fields: [issueId], references: [id], onDelete: SetNull)
+
+  // "issue.created" | "issue.approved" | "issue.rejected" | "ai.callback"
+  eventType      String
+  // "OUTBOUND" | "INBOUND"
+  direction      String    @default("OUTBOUND")
+  targetUrl      String
+  payloadJson    String
+  // "PENDING" | "DELIVERED" | "FAILED"
+  deliveryStatus String    @default("PENDING")
+  httpStatus     Int?
+  responseBody   String?
+  attemptCount   Int       @default(0)
+
+  createdAt      DateTime  @default(now())
+  deliveredAt    DateTime?
+
+  @@index([deliveryStatus, createdAt])
+  @@index([issueId])
+}
